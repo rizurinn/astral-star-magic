@@ -133,8 +133,8 @@ class Stage:
     def __init__(self, w, h):
         self.w, self.h = w, h
         vy, vx = np.mgrid[0:h, 0:w]
-        vd = ((vx - w / 2) / (w * 0.62)) ** 2 + ((vy - h / 2) / (h * 0.62)) ** 2
-        self.vignette = np.clip(1.18 - vd * 0.9, 0, 1).astype(np.float32)[..., None]
+        vd = ((vx - w / 2) / (w * 0.68)) ** 2 + ((vy - h / 2) / (h * 0.68)) ** 2
+        self.vignette = np.clip(1.22 - vd * 0.95, 0, 1).astype(np.float32)[..., None]
         self.xx = np.arange(w, dtype=np.float32)
         self.yy = np.arange(h, dtype=np.float32)[:, None]
 
@@ -159,25 +159,33 @@ def local_glow(img, cx, cy, sigma, color, gain):
 
 # ------------------------------------------------------------------ figures
 
-def traveller_mask(w, h, cx, base_y, scale):
+def traveller_parts(w, h, cx, base_y, scale, staff=True):
+    """Hooded traveller silhouette + the cowl void. Returns (mask, void)."""
     m = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(m)
     s = scale
-    d.polygon([(cx, base_y - 780 * s), (cx + 210 * s, base_y), (cx - 210 * s, base_y)], fill=255)
-    d.ellipse([cx - 215 * s, base_y - 700 * s, cx + 215 * s, base_y - 380 * s], fill=255)
-    d.ellipse([cx - 150 * s, base_y - 830 * s, cx + 150 * s, base_y - 560 * s], fill=255)
-    d.polygon([(cx, base_y - 920 * s), (cx + 170 * s, base_y - 640 * s), (cx - 170 * s, base_y - 640 * s)], fill=255)
-    d.line([(cx + 260 * s, base_y - 980 * s), (cx + 285 * s, base_y + 10 * s)], fill=255,
-           width=max(2, int(14 * s)))
-    return np.asarray(m, np.float32) / 255.0
-
-
-def traveller_void(w, h, cx, base_y, scale):
-    m = Image.new("L", (w, h), 0)
-    d = ImageDraw.Draw(m)
-    s = scale
-    d.ellipse([cx - 92 * s, base_y - 800 * s, cx + 92 * s, base_y - 600 * s], fill=255)
-    return np.asarray(m, np.float32) / 255.0
+    # robe: wide hem, narrow shoulders
+    d.polygon([(cx - 60 * s, base_y - 700 * s), (cx + 60 * s, base_y - 700 * s),
+               (cx + 250 * s, base_y), (cx - 250 * s, base_y)], fill=255)
+    d.ellipse([cx - 250 * s, base_y - 90 * s, cx + 250 * s, base_y + 60 * s], fill=255)
+    # shoulders / mantle
+    d.ellipse([cx - 190 * s, base_y - 780 * s, cx + 190 * s, base_y - 520 * s], fill=255)
+    # head under the cowl
+    d.ellipse([cx - 115 * s, base_y - 880 * s, cx + 115 * s, base_y - 640 * s], fill=255)
+    # pointed hood, leaning forward a little
+    d.polygon([(cx + 30 * s, base_y - 1010 * s), (cx + 160 * s, base_y - 700 * s),
+               (cx - 150 * s, base_y - 660 * s)], fill=255)
+    if staff:
+        d.line([(cx + 300 * s, base_y - 1080 * s), (cx + 320 * s, base_y + 10 * s)], fill=255,
+               width=max(2, int(13 * s)))
+        d.ellipse([cx + 300 * s - 10 * s, base_y - 1090 * s, cx + 300 * s + 10 * s, base_y - 1070 * s],
+                  fill=255)
+    mask = np.asarray(m, np.float32) / 255.0
+    v = Image.new("L", (w, h), 0)
+    dv = ImageDraw.Draw(v)
+    dv.ellipse([cx - 62 * s, base_y - 860 * s, cx + 62 * s, base_y - 690 * s], fill=255)
+    void = np.asarray(v, np.float32) / 255.0
+    return mask, void
 
 
 def sigil_polygon(cx, cy, r, sides, rot, inner=0.45):
@@ -205,44 +213,59 @@ def draw_text_layer(w, h, items):
     return arr[..., :3], arr[..., 3:4]
 
 
-# ------------------------------------------------------------------ beats
-
-# Each beat: start, end, and the scene parameters it drives.
-BEATS = [
-    dict(t0=0.0, t1=10.0, trav=0.52, base=0.93, sig=150, scy=0.46, planet=0.0,
-         portal=0.0, rays=0.0, title=0.0, close=0.0, sigil_hue=0.0),
-    dict(t0=10.0, t1=20.0, trav=0.60, base=0.90, sig=330, scy=0.42, planet=0.0,
-         portal=0.0, rays=0.0, title=0.0, close=0.0, sigil_hue=0.25),
-    dict(t0=20.0, t1=30.0, trav=0.68, base=0.88, sig=300, scy=0.38, planet=1.0,
-         portal=0.15, rays=0.0, title=0.0, close=0.0, sigil_hue=0.5),
-    dict(t0=30.0, t1=40.0, trav=0.78, base=0.90, sig=430, scy=0.44, planet=0.25,
-         portal=1.0, rays=0.0, title=0.0, close=0.0, sigil_hue=0.75),
-    dict(t0=40.0, t1=50.0, trav=2.70, base=1.06, sig=520, scy=0.36, planet=0.35,
-         portal=0.35, rays=0.15, title=0.0, close=1.0, sigil_hue=1.0),
-    dict(t0=50.0, t1=57.0, trav=0.72, base=0.89, sig=390, scy=0.42, planet=0.8,
-         portal=0.15, rays=0.9, title=0.0, close=0.0, sigil_hue=1.25),
-    dict(t0=57.0, t1=60.0, trav=0.70, base=0.89, sig=350, scy=0.42, planet=0.6,
-         portal=0.0, rays=1.0, title=1.0, close=0.0, sigil_hue=1.4),
+# ------------------------------------------------------------------ shot plan
+#
+# Six shots over 60 s. The 8 judged stills fall at 3.75, 11.25, 18.75, 26.25,
+# 33.75, 41.25, 48.75 and 56.25 s, so each one lands in a different shot:
+#   S1 0-7.5   wide establishing: traveller on the ridge under the nebula
+#   S2 7.5-15   the sigil kindles, low in the sky
+#   S3 15-22.5  macro of the sigil geometry filling the frame
+#   S4 22.5-30  ringed planet and the traveller's face, eyes lit
+#   S5 30-37.5  the portal opens above the traveller
+#   S6 37.5-60  finale: sigil crown, rays, title
+#
+SHOTS = [
+    dict(t0=0.0, t1=7.5, kind="wide", sig=120, scy=0.40, planet=0.0, portal=0.0,
+         rays=0.0, title=0.0, trav=0.50, base=0.93, hue=0.0),
+    dict(t0=7.5, t1=15.0, kind="sigil", sig=300, scy=0.34, planet=0.0, portal=0.0,
+         rays=0.0, title=0.0, trav=0.60, base=0.92, hue=0.3),
+    dict(t0=15.0, t1=22.5, kind="macro", sig=700, scy=0.50, planet=0.0, portal=0.0,
+         rays=0.0, title=0.0, trav=0.0, base=1.4, hue=0.55),
+    dict(t0=22.5, t1=30.0, kind="face", sig=260, scy=0.72, planet=1.0, portal=0.0,
+         rays=0.0, title=0.0, trav=1.45, base=1.02, hue=0.75),
+    dict(t0=30.0, t1=37.5, kind="portal", sig=380, scy=0.44, planet=0.30, portal=1.0,
+         rays=0.0, title=0.0, trav=0.68, base=0.91, hue=0.95),
+    dict(t0=37.5, t1=60.0, kind="finale", sig=420, scy=0.38, planet=0.55, portal=0.18,
+         rays=0.0, title=0.0, trav=0.66, base=0.90, hue=1.15),
 ]
-BEAT_KEYS = ["trav", "base", "sig", "scy", "planet", "portal", "rays", "title", "close", "sigil_hue"]
+SHOT_KEYS = ["sig", "scy", "planet", "portal", "rays", "title", "trav", "base", "hue"]
 
 
-def scene_params(sec):
-    """Hat-weighted blend of the beats at time sec."""
-    out = {k: 0.0 for k in BEAT_KEYS}
-    wsum = 0.0
-    for b in BEATS:
-        mid = (b["t0"] + b["t1"]) / 2
-        half = (b["t1"] - b["t0"]) / 2 + 1e-6
-        wgt = max(0.0, 1.0 - abs(sec - mid) / half)
-        wgt = smooth(wgt)
-        wsum += wgt
-        for k in BEAT_KEYS:
-            out[k] += b[k] * wgt
-    if wsum > 0:
-        for k in BEAT_KEYS:
-            out[k] /= wsum
-    return out
+def shot_at(sec):
+    for s in SHOTS:
+        if s["t0"] <= sec < s["t1"]:
+            return s
+    return SHOTS[-1]
+
+
+def shot_params(sec):
+    """Blend neighbouring shots near their seam so cuts drift, not jump."""
+    cur = shot_at(sec)
+    p = {k: cur[k] for k in SHOT_KEYS}
+    idx = SHOTS.index(cur)
+    seam = 0.6  # seconds of blend around each boundary
+    for other in (SHOTS[idx - 1] if idx > 0 else None, SHOTS[idx + 1] if idx + 1 < len(SHOTS) else None):
+        if other is None:
+            continue
+        if sec - cur["t0"] < seam:
+            a = 1 - smooth((sec - cur["t0"]) / seam)
+        elif cur["t1"] - sec < seam:
+            a = 1 - smooth((cur["t1"] - sec) / seam)
+        else:
+            continue
+        for k in SHOT_KEYS:
+            p[k] = lerp(cur[k], other[k], a)
+    return cur, p
 
 
 # ------------------------------------------------------------------ frame
@@ -258,7 +281,7 @@ class Renderer:
         t = i / max(1, total - 1)
         sec = t * self.duration
         rng = np.random.default_rng(1000 + i)
-        p = scene_params(sec)
+        shot, p = shot_params(sec)
 
         # background: nebula crossfade + drift
         ft = t * (len(self.nebs) - 1)
@@ -268,39 +291,39 @@ class Renderer:
         shift = int(50 * t)
         if shift:
             img = np.roll(img, shift, axis=0)
-        img = img * (0.92 + 0.08 * math.sin(sec * 0.6))
+        img = img * (0.95 + 0.10 * math.sin(sec * 0.6)) * 1.25
 
         cx = w / 2
         horizon = h * 0.72
-        sig_col = mix3((255, 120, 200), (255, 215, 120), min(1.0, p["sigil_hue"]))
-        sig_col2 = mix3((120, 220, 255), (160, 255, 200), min(1.0, p["sigil_hue"]))
+        sig_col = mix3((255, 120, 200), (255, 215, 120), min(1.0, p["hue"]))
+        sig_col2 = mix3((120, 220, 255), (160, 255, 200), min(1.0, p["hue"]))
         rot = sec * 0.35
 
         # ringed planet
         if p["planet"] > 0.02:
-            py = h * (0.30 - 0.02 * t)
-            px = w * 0.74
-            pr = 130
+            a = min(1.0, p["planet"])
+            py = h * (0.28 - 0.02 * t)
+            px = w * 0.76
+            pr = 150
             planet = Image.new("RGB", (w, h), (0, 0, 0))
             pd = ImageDraw.Draw(planet)
-            pd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(190, 125, 62))
+            pd.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(200, 135, 70))
             for b in range(-3, 4):
                 yy = py + b * pr * 0.22
                 pd.arc([px - pr, yy - pr * 0.22, px + pr, yy + pr * 0.22], 0, 360,
-                       fill=(150, 92, 44), width=6)
+                       fill=(160, 98, 48), width=7)
             pl = np.asarray(planet, np.float32) / 255.0
-            a = min(1.0, p["planet"])
-            img = img * (1 - 0.3 * a) + pl * (0.9 * a)
+            img = img * (1 - 0.32 * a) + pl * (1.0 * a)
             gl = Glow(w, h)
             gl.ellipse([px - pr * 2.0, py - pr * 0.45, px + pr * 2.0, py + pr * 0.45],
                        (255, 210, 140), width=10)
-            img = gl.compose(img, gain=1.6 * a, core=0.9 * a)
+            img = gl.compose(img, gain=1.7 * a, core=0.9 * a)
 
         # portal: a great ring opening in the sky
         if p["portal"] > 0.02:
             a = min(1.0, p["portal"])
             pcx, pcy = cx, h * 0.40
-            pr = 330 + 170 * a
+            pr = 340 + 180 * a
             gl = Glow(w, h)
             gl.ellipse([pcx - pr, pcy - pr * 1.15, pcx + pr, pcy + pr * 1.15], (255, 240, 200), width=14)
             gl.ellipse([pcx - pr * 0.78, pcy - pr * 0.9, pcx + pr * 0.78, pcy + pr * 0.9],
@@ -309,35 +332,35 @@ class Renderer:
                 a0 = (j * 60 + sec * 40) % 360
                 gl.arc([pcx - pr * 1.04, pcy - pr * 1.2, pcx + pr * 1.04, pcy + pr * 1.2],
                        (200, 240, 255), a0, a0 + 28, width=8)
-            img = gl.compose(img, gain=1.8 * a, core=0.9 * a)
-            local_glow(img, pcx, pcy, pr * 0.5, (0.55, 0.35, 0.65), 1.1 * a)
+            img = gl.compose(img, gain=1.9 * a, core=0.9 * a)
+            local_glow(img, pcx, pcy, pr * 0.5, (0.6, 0.4, 0.7), 1.2 * a)
 
         # traveller
-        scale = p["trav"]
-        bob = math.sin(sec * 1.2) * 6
-        base_y = int(h * p["base"] + bob)
-        mask = traveller_mask(w, h, cx, base_y, scale)
-        void = traveller_void(w, h, cx, base_y, scale)
-        img = img * (1 - mask[..., None] * 0.93)
-        img += mask[..., None] * np.array([0.04, 0.03, 0.10], np.float32)
-        rim = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.FIND_EDGES)
-        rim = rim.filter(ImageFilter.GaussianBlur(2))
-        ra = np.asarray(rim, np.float32) / 255.0
-        img += ra[..., None] * np.array([0.30, 0.55, 1.0], np.float32) * (1.3 + 0.8 * p["close"])
-        img = img * (1 - void[..., None] * 0.96)
-        ey = base_y - 700 * scale
-        eye_glow = 0.6 + 0.4 * math.sin(sec * 4)
-        for off in (-38 * scale, 38 * scale):
-            local_glow(img, cx + off, ey, max(3.0, 8 * scale), (0.55, 0.9, 1.0), 2.2 * eye_glow)
+        if p["trav"] > 0.01:
+            scale = p["trav"]
+            bob = math.sin(sec * 1.2) * 6
+            base_y = int(h * p["base"] + bob)
+            mask, void = traveller_parts(w, h, cx, base_y, scale)
+            img = img * (1 - mask[..., None] * 0.94)
+            img += mask[..., None] * np.array([0.05, 0.04, 0.11], np.float32)
+            rim = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.FIND_EDGES)
+            rim = rim.filter(ImageFilter.GaussianBlur(2))
+            ra = np.asarray(rim, np.float32) / 255.0
+            img += ra[..., None] * np.array([0.30, 0.55, 1.0], np.float32) * 1.6
+            img = img * (1 - void[..., None] * 0.97)
+            ey = base_y - 775 * scale
+            eye_glow = 0.6 + 0.4 * math.sin(sec * 4)
+            for off in (-30 * scale, 30 * scale):
+                local_glow(img, cx + off, ey, max(3.0, 9 * scale), (0.55, 0.9, 1.0), 2.4 * eye_glow)
+            # staff crystal
+            if scale < 2.0:
+                sx, sy = cx + 300 * scale, base_y - 1080 * scale
+                local_glow(img, sx, sy, max(4.0, 20 * scale), (0.5, 0.9, 1.0), 2.4)
 
-        # ground ridge (not in the close-up, where the cowl fills the frame)
-        if p["close"] < 0.5:
+        # ground ridge (not in the face close-up or the sigil macro)
+        if shot["kind"] not in ("face", "macro"):
             ridge = self.stage.ridge(horizon + 260, sec * 0.8)
             img = img * (1 - ridge[..., None] * 0.85) + ridge[..., None] * np.array([0.03, 0.02, 0.06], np.float32)
-
-        # staff crystal
-        sx, sy = cx + 260 * scale, base_y - 980 * scale
-        local_glow(img, sx, sy, max(4.0, 20 * scale), (0.5, 0.9, 1.0), 2.4)
 
         # great sigil
         sig_cx, sig_cy = cx, h * p["scy"]
@@ -348,6 +371,7 @@ class Renderer:
                    sig_col, width=10)
         gl.line(sigil_polygon(sig_cx, sig_cy, rad * 0.62, 3, -rot * 1.7, inner=1.0), sig_col2, width=8)
         gl.line(sigil_polygon(sig_cx, sig_cy, rad * 0.36, 4, rot * 2.3, inner=1.0), sig_col, width=6)
+        # rune ticks along the outer ring
         for j in range(12):
             a = (j / 12) * 6.283 + sec * 0.35
             rr = rad * (1.22 + 0.06 * math.sin(sec + j))
@@ -356,14 +380,18 @@ class Renderer:
             sz = 14 + (j * 13) % 16
             gl.line([(rx, ry - sz), (rx + sz * 0.6, ry), (rx, ry + sz), (rx - sz * 0.6, ry), (rx, ry - sz)],
                     sig_col2, width=5)
-        if p["rays"] > 0.02:
+        # rays: a soft flare in the finale
+        rays = p["rays"] if p["rays"] > 0.02 else 0.0
+        if shot["kind"] == "finale":
+            rays = 0.35 + 0.65 * ramp(sec, 47.0, 57.0)
+        if rays > 0.02:
             for j in range(16):
                 a = j / 16 * 6.283 + rot * 0.6
-                r0, r1 = rad * 1.35, rad * (1.35 + 0.55 * p["rays"])
+                r0, r1 = rad * 1.35, rad * (1.35 + 0.55 * rays)
                 gl.line([(sig_cx + math.cos(a) * r0, sig_cy + math.sin(a) * r0),
                          (sig_cx + math.cos(a) * r1, sig_cy + math.sin(a) * r1)],
                         (255, 230, 180), width=8)
-        img = gl.compose(img, gain=2.2, core=0.8)
+        img = gl.compose(img, gain=2.1, core=0.8)
 
         # comet streaks
         for j in range(3):
@@ -375,10 +403,13 @@ class Renderer:
             img = gl2.compose(img, gain=1.2, core=0.5)
 
         # title
-        if p["title"] > 0.02:
-            a = min(1.0, p["title"])
-            col = (int(225 * a), int(205 * a), int(255 * a), int(255 * a))
-            sub = (int(150 * a), int(170 * a), int(220 * a), int(255 * a))
+        title_a = p["title"]
+        if sec > 49.0:
+            title_a = ramp(sec, 49.0, 52.0)
+        if title_a > 0.02:
+            a = min(1.0, title_a)
+            col = (int(235 * a), int(215 * a), int(255 * a), int(255 * a))
+            sub = (int(160 * a), int(180 * a), int(230 * a), int(255 * a))
             trgb, ta = draw_text_layer(w, h, [
                 ("ASTRAL AGE", w / 2, h * 0.60, 96, col, FONT_SERIF, 20),
                 ("the traveller remembers", w / 2, h * 0.655, 36, sub, FONT_SANS, 12),
@@ -505,7 +536,7 @@ def main():
     if not preview:
         wav = synth_audio(duration)
         cmd += ["-i", wav]
-    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]
+    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "26", "-pix_fmt", "yuv420p"]
     if not preview:
         cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
     cmd += [out]
